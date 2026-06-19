@@ -18,9 +18,16 @@ export function buildCLI(): Command {
     .requiredOption('-f, --framework <framework>', `test framework to use (${SUPPORTED_FRAMEWORKS.join('|')})`)
     .requiredOption('-p, --path <path>', 'path to the source file to generate tests for')
     .option('--force', 'overwrite existing test files', false)
-    .action(async (options: { framework: string; path: string; force: boolean }) => {
+    .option('--timeout <ms>', 'API request timeout in milliseconds', '30000')
+    .action(async (options: { framework: string; path: string; force: boolean; timeout: string }) => {
       if (!SUPPORTED_FRAMEWORKS.includes(options.framework as Framework)) {
         console.error(`Error: unsupported framework "${options.framework}". Choose one of: ${SUPPORTED_FRAMEWORKS.join(', ')}`);
+        process.exit(1);
+      }
+
+      const timeoutMs = parseInt(options.timeout, 10);
+      if (isNaN(timeoutMs) || timeoutMs <= 0) {
+        console.error(`Error: --timeout must be a positive integer (ms), got "${options.timeout}"`);
         process.exit(1);
       }
 
@@ -28,8 +35,8 @@ export function buildCLI(): Command {
         console.log(`[1/3] Reading source file: ${options.path}`);
         const payload = new PromptBuilder().build(options.framework, options.path);
 
-        console.log(`[2/3] Calling banking API to generate ${options.framework} tests...`);
-        const { testCode } = await new BankingAPIClient().generateTests(payload);
+        console.log(`[2/3] Calling banking API to generate ${options.framework} tests (timeout: ${timeoutMs}ms)...`);
+        const { testCode } = await new BankingAPIClient(undefined, undefined, timeoutMs).generateTests(payload);
 
         console.log(`[3/3] Writing test file...`);
         new TestFileWriter().write(payload.filePath, options.framework, testCode, options.force);

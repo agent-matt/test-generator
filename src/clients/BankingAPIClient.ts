@@ -17,6 +17,20 @@ export class BankingAPIClientError extends Error {
   }
 }
 
+const TRANSIENT_CODES = new Set([408, 429, 500, 502, 503, 504]);
+const MAX_RETRIES = 2;
+const RETRY_DELAY_MS = 500;
+
+function isTransient(err: unknown): boolean {
+  if (!axios.isAxiosError(err)) return false;
+  if (!err.response) return true; // network error
+  return TRANSIENT_CODES.has(err.response.status);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
 export class BankingAPIClient {
   private readonly http: AxiosInstance;
 
@@ -39,16 +53,27 @@ export class BankingAPIClient {
   }
 
   async generateTests(payload: GenerateTestsPayload): Promise<GenerateTestsResponse> {
-    try {
-      const response = await this.http.post<GenerateTestsResponse>('/generate', payload);
-      return response.data;
-    } catch (err) {
-      if (axios.isAxiosError(err)) {
-        const status = err.response?.status;
-        const detail = err.response?.data?.message ?? err.message;
-        throw new BankingAPIClientError(status, `Banking API error${status ? ` (${status})` : ''}: ${detail}`);
+    let attempt = 0;
+
+    while (true) {
+      try {
+        const response = await this.http.post<GenerateTestsResponse>('/generate', payload);
+        return response.data;
+      } catch (err) {
+        if (axios.isAxiosError(err)) {
+          const status = err.response?.status;
+          const detail = err.response?.data?.message ?? err.message;
+
+          if (isTransient(err) && attempt < MAX_RETRIES) {
+            attempt++;
+            await sleep(RETRY_DELAY_MS * attempt);
+            continue;
+          }
+
+          throw new BankingAPIClientError(status, `Banking API error${status ? ` (${status})` : ''}: ${detail}`);
+        }
+        throw err;
       }
-      throw err;
     }
   }
 }

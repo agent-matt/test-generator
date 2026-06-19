@@ -41,17 +41,19 @@ describe('BankingAPIClient - Issue #2', () => {
       response: undefined,
       message: 'Network Error',
     });
-    mockPost.mockRejectedValueOnce(axiosErr);
+    // Network errors are retried (MAX_RETRIES=2), so mock all 3 attempts
+    mockPost.mockRejectedValue(axiosErr);
 
     const client = new BankingAPIClient(FAKE_URL, FAKE_KEY);
-    await expect(client.generateTests({ framework: 'playwright', filePath: 'f.ts', sourceCode: 'x' }))
-      .rejects.toThrow(BankingAPIClientError);
-
+    let caught: Error | undefined;
     try {
       await client.generateTests({ framework: 'playwright', filePath: 'f.ts', sourceCode: 'x' });
     } catch (e) {
-      expect((e as Error).message).not.toContain(FAKE_KEY);
+      caught = e as Error;
     }
+
+    expect(caught).toBeInstanceOf(BankingAPIClientError);
+    expect(caught?.message).not.toContain(FAKE_KEY);
   });
 
   it('returns testCode on successful response', async () => {
