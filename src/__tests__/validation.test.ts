@@ -1,15 +1,15 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import axios from 'axios';
+import Anthropic from '@anthropic-ai/sdk';
 import { buildCLI } from '../index';
 import { BankingAPIClient } from '../clients/BankingAPIClient';
 
 jest.mock('../clients/BankingAPIClient');
 const MockClient = BankingAPIClient as jest.MockedClass<typeof BankingAPIClient>;
 
-jest.mock('axios');
-const mockedAxios = axios as jest.Mocked<typeof axios>;
+jest.mock('@anthropic-ai/sdk');
+const RealAPIError = (jest.requireActual('@anthropic-ai/sdk') as typeof import('@anthropic-ai/sdk')).default.APIError;
 
 describe('Validation & error handling - Issue #6', () => {
   let tmpDir: string;
@@ -99,64 +99,46 @@ describe('Validation & error handling - Issue #6', () => {
     });
   });
 
-  describe('retry on transient errors', () => {
+  describe('Claude API error handling', () => {
+    let mockStream: jest.Mock;
+    let mockFinalMessage: jest.Mock;
+    const MockedAnthropic = Anthropic as jest.MockedClass<typeof Anthropic>;
+
     beforeEach(() => {
-      jest.spyOn(axios, 'isAxiosError').mockImplementation(
-        (err: unknown) => (err as { _isAxiosError?: boolean })._isAxiosError === true,
-      );
-      mockedAxios.create.mockReturnValue({ post: jest.fn() } as never);
+      mockFinalMessage = jest.fn();
+      mockStream = jest.fn().mockReturnValue({ finalMessage: mockFinalMessage });
+      MockedAnthropic.mockImplementation(() => ({
+        messages: { stream: mockStream },
+      }) as never);
     });
 
-    it('retries up to 2 times on network errors then throws', async () => {
-      const networkErr = Object.assign(new Error('Network Error'), { _isAxiosError: true, response: undefined });
-      const mockPost = jest.fn().mockRejectedValue(networkErr);
-      mockedAxios.create.mockReturnValue({ post: mockPost } as never);
+    it('throws BankingAPIClientError wrapping a Claude APIError', async () => {
+      const apiErr = new RealAPIError(503, { error: { message: 'overloaded' } } as never, 'overloaded', new Headers());
+      mockStream.mockReturnValue({ finalMessage: jest.fn().mockRejectedValue(apiErr) });
 
-      const client = new (jest.requireActual('../clients/BankingAPIClient').BankingAPIClient)(
-        'https://bank.internal', 'key', 100,
-      );
+      const client = new (jest.requireActual('../clients/BankingAPIClient').BankingAPIClient)('test-key');
 
       await expect(client.generateTests({ framework: 'playwright', filePath: 'f.ts', sourceCode: 'x' }))
-        .rejects.toThrow('Banking API error');
-
-      expect(mockPost).toHaveBeenCalledTimes(3); // 1 initial + 2 retries
+        .rejects.toMatchObject({ statusCode: 503, message: expect.stringContaining('503') });
     });
 
-    it('does not retry on 400 Bad Request (non-transient)', async () => {
-      const badRequest = Object.assign(new Error('Bad Request'), {
-        _isAxiosError: true,
-        response: { status: 400, data: { message: 'invalid' } },
-      });
-      const mockPost = jest.fn().mockRejectedValue(badRequest);
-      mockedAxios.create.mockReturnValue({ post: mockPost } as never);
+    it('throws BankingAPIClientError when Claude returns no text', async () => {
+      mockFinalMessage.mockResolvedValueOnce({ content: [{ type: 'thinking', thinking: 'hmm' }] });
 
-      const client = new (jest.requireActual('../clients/BankingAPIClient').BankingAPIClient)(
-        'https://bank.internal', 'key', 100,
-      );
+      const client = new (jest.requireActual('../clients/BankingAPIClient').BankingAPIClient)('test-key');
 
       await expect(client.generateTests({ framework: 'playwright', filePath: 'f.ts', sourceCode: 'x' }))
-        .rejects.toThrow('400');
-
-      expect(mockPost).toHaveBeenCalledTimes(1); // no retry
+        .rejects.toThrow('Claude returned no text content');
     });
 
-    it('succeeds on second attempt after transient 503', async () => {
-      const transientErr = Object.assign(new Error('Service Unavailable'), {
-        _isAxiosError: true,
-        response: { status: 503, data: {} },
+    it('returns testCode on successful Claude response', async () => {
+      mockFinalMessage.mockResolvedValueOnce({
+        content: [{ type: 'text', text: 'test("ok", () => {})' }],
       });
-      const mockPost = jest.fn()
-        .mockRejectedValueOnce(transientErr)
-        .mockResolvedValueOnce({ data: { testCode: 'test("ok", () => {})' } });
-      mockedAxios.create.mockReturnValue({ post: mockPost } as never);
 
-      const client = new (jest.requireActual('../clients/BankingAPIClient').BankingAPIClient)(
-        'https://bank.internal', 'key', 100,
-      );
-
+      const client = new (jest.requireActual('../clients/BankingAPIClient').BankingAPIClient)('test-key');
       const result = await client.generateTests({ framework: 'playwright', filePath: 'f.ts', sourceCode: 'x' });
       expect(result.testCode).toContain('ok');
-      expect(mockPost).toHaveBeenCalledTimes(2);
     });
   });
 });

@@ -1,4 +1,4 @@
-import axios, { AxiosInstance } from 'axios';
+import Anthropic from '@anthropic-ai/sdk';
 
 export interface GenerateTestsPayload {
   framework: string;
@@ -17,63 +17,40 @@ export class BankingAPIClientError extends Error {
   }
 }
 
-const TRANSIENT_CODES = new Set([408, 429, 500, 502, 503, 504]);
-const MAX_RETRIES = 2;
-const RETRY_DELAY_MS = 500;
-
-function isTransient(err: unknown): boolean {
-  if (!axios.isAxiosError(err)) return false;
-  if (!err.response) return true; // network error
-  return TRANSIENT_CODES.has(err.response.status);
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise(resolve => setTimeout(resolve, ms));
-}
-
 export class BankingAPIClient {
-  private readonly http: AxiosInstance;
+  private readonly client: Anthropic;
 
   constructor(
-    baseUrl: string = process.env.BANK_API_ENDPOINT ?? '',
-    apiKey: string = process.env.BANK_API_KEY ?? '',
+    apiKey: string | undefined = process.env.ANTHROPIC_API_KEY,
+    _unused: string | undefined = undefined,
     timeoutMs: number = 30_000,
   ) {
-    if (!baseUrl) throw new Error('BANK_API_ENDPOINT is not set');
-    if (!apiKey) throw new Error('BANK_API_KEY is not set');
-
-    this.http = axios.create({
-      baseURL: baseUrl,
-      timeout: timeoutMs,
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': apiKey,
-      },
-    });
+    if (!apiKey) throw new Error('ANTHROPIC_API_KEY is not set');
+    this.client = new Anthropic({ apiKey, timeout: timeoutMs });
   }
 
   async generateTests(payload: GenerateTestsPayload): Promise<GenerateTestsResponse> {
-    let attempt = 0;
-
-    while (true) {
-      try {
-        const response = await this.http.post<GenerateTestsResponse>('/generate', payload);
-        return response.data;
-      } catch (err) {
-        if (axios.isAxiosError(err)) {
-          const status = err.response?.status;
-          const detail = err.response?.data?.message ?? err.message;
-
-          if (isTransient(err) && attempt < MAX_RETRIES) {
-            attempt++;
-            await sleep(RETRY_DELAY_MS * attempt);
-            continue;
-          }
-
-          throw new BankingAPIClientError(status, `Banking API error${status ? ` (${status})` : ''}: ${detail}`);
-        }
-        throw err;
+    try {
+      const stream = this.client.messages.stream({
+        model: 'claude-opus-4-8',
+        max_tokens: 16_000,
+        thinking: { type: 'adaptive' },
+        system: `You are an expert test engineer. Generate a complete, runnable test suite for the provided source code using the ${payload.framework} framework. Return ONLY the test code with no additional explanations or markdown.`,
+        messages: [{ role: 'user', content: `File: ${payload.filePath}\n\n${payload.sourceCode}` }],
+      });
+      const message = await stream.finalMessage();
+      const textBlock = message.content.find(b => b.type === 'text');
+      if (!textBlock || textBlock.type !== 'text') {
+        throw new BankingAPIClientError(undefined, 'Claude returned no text content');
       }
+      return { testCode: textBlock.text };
+    } catch (err) {
+      if (err instanceof BankingAPIClientError) throw err;
+      if (err instanceof Error && 'status' in err) {
+        const status = (err as { status?: number }).status;
+        throw new BankingAPIClientError(status, `Claude API error${status ? ` (${status})` : ''}: ${err.message}`);
+      }
+      throw err;
     }
   }
 }
