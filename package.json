@@ -4,7 +4,8 @@
   "description": "CLI for automated test generation using internal banking API",
   "main": "dist/index.js",
   "bin": {
-    "test-generator": "dist/index.js"
+    "test-generator": "dist/index.js",
+    "test-generator-cli": "dist/index.js"
   },
   "scripts": {
     "build": "tsc",
