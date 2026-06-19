@@ -1,4 +1,4 @@
-import axios, { AxiosInstance } from 'axios';
+import Anthropic from '@anthropic-ai/sdk';
 
 export interface GenerateTestsPayload {
   framework: string;
@@ -18,35 +18,37 @@ export class BankingAPIClientError extends Error {
 }
 
 export class BankingAPIClient {
-  private readonly http: AxiosInstance;
+  private readonly client: Anthropic;
 
   constructor(
-    baseUrl: string = process.env.BANK_API_ENDPOINT ?? '',
-    apiKey: string = process.env.BANK_API_KEY ?? '',
+    apiKey: string | undefined = process.env.ANTHROPIC_API_KEY,
+    _unused: string | undefined = undefined,
     timeoutMs: number = 30_000,
   ) {
-    if (!baseUrl) throw new Error('BANK_API_ENDPOINT is not set');
-    if (!apiKey) throw new Error('BANK_API_KEY is not set');
-
-    this.http = axios.create({
-      baseURL: baseUrl,
-      timeout: timeoutMs,
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': apiKey,
-      },
-    });
+    if (!apiKey) throw new Error('ANTHROPIC_API_KEY is not set');
+    this.client = new Anthropic({ apiKey, timeout: timeoutMs });
   }
 
   async generateTests(payload: GenerateTestsPayload): Promise<GenerateTestsResponse> {
     try {
-      const response = await this.http.post<GenerateTestsResponse>('/generate', payload);
-      return response.data;
+      const stream = this.client.messages.stream({
+        model: 'claude-opus-4-8',
+        max_tokens: 16_000,
+        thinking: { type: 'adaptive' },
+        system: `You are an expert test engineer. Generate a complete, runnable test suite for the provided source code using the ${payload.framework} framework. Return ONLY the test code with no additional explanations or markdown.`,
+        messages: [{ role: 'user', content: `File: ${payload.filePath}\n\n${payload.sourceCode}` }],
+      });
+      const message = await stream.finalMessage();
+      const textBlock = message.content.find(b => b.type === 'text');
+      if (!textBlock || textBlock.type !== 'text') {
+        throw new BankingAPIClientError(undefined, 'Claude returned no text content');
+      }
+      return { testCode: textBlock.text };
     } catch (err) {
-      if (axios.isAxiosError(err)) {
-        const status = err.response?.status;
-        const detail = err.response?.data?.message ?? err.message;
-        throw new BankingAPIClientError(status, `Banking API error${status ? ` (${status})` : ''}: ${detail}`);
+      if (err instanceof BankingAPIClientError) throw err;
+      if (err instanceof Error && 'status' in err) {
+        const status = (err as { status?: number }).status;
+        throw new BankingAPIClientError(status, `Claude API error${status ? ` (${status})` : ''}: ${err.message}`);
       }
       throw err;
     }
