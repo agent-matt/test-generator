@@ -1,15 +1,14 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import Anthropic from '@anthropic-ai/sdk';
+import Groq from 'groq-sdk';
 import { buildCLI } from '../index';
 import { BankingAPIClient } from '../clients/BankingAPIClient';
 
 jest.mock('../clients/BankingAPIClient');
 const MockClient = BankingAPIClient as jest.MockedClass<typeof BankingAPIClient>;
 
-jest.mock('@anthropic-ai/sdk');
-const RealAPIError = (jest.requireActual('@anthropic-ai/sdk') as typeof import('@anthropic-ai/sdk')).default.APIError;
+jest.mock('groq-sdk');
 
 describe('Validation & error handling - Issue #6', () => {
   let tmpDir: string;
@@ -99,22 +98,20 @@ describe('Validation & error handling - Issue #6', () => {
     });
   });
 
-  describe('Claude API error handling', () => {
-    let mockStream: jest.Mock;
-    let mockFinalMessage: jest.Mock;
-    const MockedAnthropic = Anthropic as jest.MockedClass<typeof Anthropic>;
+  describe('Groq API error handling', () => {
+    let mockCreate: jest.Mock;
+    const MockedGroq = Groq as jest.MockedClass<typeof Groq>;
 
     beforeEach(() => {
-      mockFinalMessage = jest.fn();
-      mockStream = jest.fn().mockReturnValue({ finalMessage: mockFinalMessage });
-      MockedAnthropic.mockImplementation(() => ({
-        messages: { stream: mockStream },
+      mockCreate = jest.fn();
+      MockedGroq.mockImplementation(() => ({
+        chat: { completions: { create: mockCreate } },
       }) as never);
     });
 
-    it('throws BankingAPIClientError wrapping a Claude APIError', async () => {
-      const apiErr = new RealAPIError(503, { error: { message: 'overloaded' } } as never, 'overloaded', new Headers());
-      mockStream.mockReturnValue({ finalMessage: jest.fn().mockRejectedValue(apiErr) });
+    it('throws BankingAPIClientError wrapping a Groq API error', async () => {
+      const apiErr = Object.assign(new Error('Service Unavailable'), { status: 503 });
+      mockCreate.mockRejectedValue(apiErr);
 
       const client = new (jest.requireActual('../clients/BankingAPIClient').BankingAPIClient)('test-key');
 
@@ -122,18 +119,18 @@ describe('Validation & error handling - Issue #6', () => {
         .rejects.toMatchObject({ statusCode: 503, message: expect.stringContaining('503') });
     });
 
-    it('throws BankingAPIClientError when Claude returns no text', async () => {
-      mockFinalMessage.mockResolvedValueOnce({ content: [{ type: 'thinking', thinking: 'hmm' }] });
+    it('throws BankingAPIClientError when Groq returns no text', async () => {
+      mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: null } }] });
 
       const client = new (jest.requireActual('../clients/BankingAPIClient').BankingAPIClient)('test-key');
 
       await expect(client.generateTests({ framework: 'playwright', filePath: 'f.ts', sourceCode: 'x' }))
-        .rejects.toThrow('Claude returned no text content');
+        .rejects.toThrow('Groq returned no text content');
     });
 
-    it('returns testCode on successful Claude response', async () => {
-      mockFinalMessage.mockResolvedValueOnce({
-        content: [{ type: 'text', text: 'test("ok", () => {})' }],
+    it('returns testCode on successful Groq response', async () => {
+      mockCreate.mockResolvedValueOnce({
+        choices: [{ message: { content: 'test("ok", () => {})' } }],
       });
 
       const client = new (jest.requireActual('../clients/BankingAPIClient').BankingAPIClient)('test-key');

@@ -35,7 +35,7 @@ export function buildCLI(): Command {
         console.log(`[1/3] Reading source file: ${options.path}`);
         const payload = new PromptBuilder().build(options.framework, options.path);
 
-        console.log(`[2/3] Calling Claude to generate ${options.framework} tests (timeout: ${timeoutMs}ms)...`);
+        console.log(`[2/3] Calling Groq to generate ${options.framework} tests (timeout: ${timeoutMs}ms)...`);
         const { testCode } = await new BankingAPIClient(undefined, undefined, timeoutMs).generateTests(payload);
 
         console.log(`[3/3] Writing test file...`);
