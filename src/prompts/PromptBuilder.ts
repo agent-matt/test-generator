@@ -1,10 +1,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
-export interface GenerateTestsPayload {
-  framework: string;
-  filePath: string;
-  sourceCode: string;
-}
+import type { GenerateTestsPayload } from '../clients/BankingAPIClient';
+
+export type { GenerateTestsPayload };
 
 export class PromptBuilderError extends Error {
   constructor(message: string) {

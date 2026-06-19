@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 import 'dotenv/config';
 import { Command } from 'commander';
+import { BankingAPIClient } from './clients/BankingAPIClient';
+import { PromptBuilder } from './prompts/PromptBuilder';
+import { TestFileWriter } from './writers/TestFileWriter';
 
 const SUPPORTED_FRAMEWORKS = ['playwright', 'junit'] as const;
 export type Framework = typeof SUPPORTED_FRAMEWORKS[number];
@@ -21,8 +24,21 @@ export function buildCLI(): Command {
         process.exit(1);
       }
 
-      console.log(`[test-generator] framework=${options.framework} path=${options.path} force=${options.force}`);
-      console.log('Orchestration not yet wired (see issue #5).');
+      try {
+        console.log(`[1/3] Reading source file: ${options.path}`);
+        const payload = new PromptBuilder().build(options.framework, options.path);
+
+        console.log(`[2/3] Calling banking API to generate ${options.framework} tests...`);
+        const { testCode } = await new BankingAPIClient().generateTests(payload);
+
+        console.log(`[3/3] Writing test file...`);
+        new TestFileWriter().write(payload.filePath, options.framework, testCode, options.force);
+
+        console.log('Done.');
+      } catch (err) {
+        console.error(`Error: ${(err as Error).message}`);
+        process.exit(1);
+      }
     });
 
   return program;
