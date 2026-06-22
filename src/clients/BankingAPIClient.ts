@@ -1,4 +1,4 @@
-import Groq from 'groq-sdk';
+import axios, { AxiosInstance } from 'axios';
 
 export interface GenerateTestsPayload {
   framework: string;
@@ -18,21 +18,32 @@ export class BankingAPIClientError extends Error {
 }
 
 export class BankingAPIClient {
-  private readonly client: Groq;
+  private readonly http: AxiosInstance;
+  private readonly model: string;
 
   constructor(
-    apiKey: string | undefined = process.env.GROQ_API_KEY,
-    _unused: string | undefined = undefined,
+    apiKey: string | undefined = process.env.BANK_API_KEY,
+    baseUrl: string | undefined = process.env.BANK_API_ENDPOINT,
     timeoutMs: number = 30_000,
   ) {
-    if (!apiKey) throw new Error('GROQ_API_KEY is not set');
-    this.client = new Groq({ apiKey, timeout: timeoutMs });
+    if (!apiKey) throw new Error('BANK_API_KEY is not set');
+    if (!baseUrl) throw new Error('BANK_API_ENDPOINT is not set');
+
+    this.model = process.env.AI_MODEL ?? 'gpt-oss-120b';
+    this.http = axios.create({
+      baseURL: baseUrl,
+      timeout: timeoutMs,
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${apiKey}`,
+      },
+    });
   }
 
   async generateTests(payload: GenerateTestsPayload): Promise<GenerateTestsResponse> {
     try {
-      const completion = await this.client.chat.completions.create({
-        model: 'llama-3.3-70b-versatile',
+      const response = await this.http.post('', {
+        model: this.model,
         messages: [
           {
             role: 'system',
@@ -43,18 +54,24 @@ export class BankingAPIClient {
             content: `File: ${payload.filePath}\n\n${payload.sourceCode}`,
           },
         ],
+        temperature: 0.7,
+        max_tokens: 2000,
+        top_p: 1,
+        frequency_penalty: 0,
+        presence_penalty: 0,
       });
 
-      const text = completion.choices[0]?.message?.content;
+      const text = response.data?.choices?.[0]?.message?.content;
       if (!text) {
-        throw new BankingAPIClientError(undefined, 'Groq returned no text content');
+        throw new BankingAPIClientError(undefined, 'AI returned no text content');
       }
       return { testCode: text };
     } catch (err) {
       if (err instanceof BankingAPIClientError) throw err;
-      if (err instanceof Error && 'status' in err) {
-        const status = (err as { status?: number }).status;
-        throw new BankingAPIClientError(status, `Groq API error${status ? ` (${status})` : ''}: ${err.message}`);
+      if (axios.isAxiosError(err)) {
+        const status = err.response?.status;
+        const detail = err.response?.data?.error?.message ?? err.message;
+        throw new BankingAPIClientError(status, `AI API error${status ? ` (${status})` : ''}: ${detail}`);
       }
       throw err;
     }

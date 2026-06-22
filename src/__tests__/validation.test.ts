@@ -1,14 +1,15 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import Groq from 'groq-sdk';
+import axios from 'axios';
 import { buildCLI } from '../index';
 import { BankingAPIClient } from '../clients/BankingAPIClient';
 
 jest.mock('../clients/BankingAPIClient');
 const MockClient = BankingAPIClient as jest.MockedClass<typeof BankingAPIClient>;
 
-jest.mock('groq-sdk');
+jest.mock('axios');
+const mockedAxios = axios as jest.Mocked<typeof axios>;
 
 describe('Validation & error handling - Issue #6', () => {
   let tmpDir: string;
@@ -98,42 +99,51 @@ describe('Validation & error handling - Issue #6', () => {
     });
   });
 
-  describe('Groq API error handling', () => {
-    let mockCreate: jest.Mock;
-    const MockedGroq = Groq as jest.MockedClass<typeof Groq>;
+  describe('Group AI API error handling', () => {
+    let mockPost: jest.Mock;
 
     beforeEach(() => {
-      mockCreate = jest.fn();
-      MockedGroq.mockImplementation(() => ({
-        chat: { completions: { create: mockCreate } },
-      }) as never);
+      mockPost = jest.fn();
+      mockedAxios.create.mockReturnValue({ post: mockPost } as never);
+      jest.spyOn(axios, 'isAxiosError').mockImplementation(
+        (err: unknown) => (err as { _isAxiosError?: boolean })._isAxiosError === true,
+      );
     });
 
-    it('throws BankingAPIClientError wrapping a Groq API error', async () => {
-      const apiErr = Object.assign(new Error('Service Unavailable'), { status: 503 });
-      mockCreate.mockRejectedValue(apiErr);
+    it('throws BankingAPIClientError wrapping an API error', async () => {
+      const axiosErr = Object.assign(new Error('Service Unavailable'), {
+        _isAxiosError: true,
+        response: { status: 503, data: { error: { message: 'overloaded' } } },
+      });
+      mockPost.mockRejectedValue(axiosErr);
 
-      const client = new (jest.requireActual('../clients/BankingAPIClient').BankingAPIClient)('test-key');
+      const client = new (jest.requireActual('../clients/BankingAPIClient').BankingAPIClient)(
+        'test-key', 'https://ai4devs.group.echonet/api/v1/chat/completions',
+      );
 
       await expect(client.generateTests({ framework: 'playwright', filePath: 'f.ts', sourceCode: 'x' }))
         .rejects.toMatchObject({ statusCode: 503, message: expect.stringContaining('503') });
     });
 
-    it('throws BankingAPIClientError when Groq returns no text', async () => {
-      mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: null } }] });
+    it('throws BankingAPIClientError when AI returns no text', async () => {
+      mockPost.mockResolvedValueOnce({ data: { choices: [{ message: { content: null } }] } });
 
-      const client = new (jest.requireActual('../clients/BankingAPIClient').BankingAPIClient)('test-key');
+      const client = new (jest.requireActual('../clients/BankingAPIClient').BankingAPIClient)(
+        'test-key', 'https://ai4devs.group.echonet/api/v1/chat/completions',
+      );
 
       await expect(client.generateTests({ framework: 'playwright', filePath: 'f.ts', sourceCode: 'x' }))
-        .rejects.toThrow('Groq returned no text content');
+        .rejects.toThrow('AI returned no text content');
     });
 
-    it('returns testCode on successful Groq response', async () => {
-      mockCreate.mockResolvedValueOnce({
-        choices: [{ message: { content: 'test("ok", () => {})' } }],
+    it('returns testCode on successful response', async () => {
+      mockPost.mockResolvedValueOnce({
+        data: { choices: [{ message: { content: 'test("ok", () => {})' } }] },
       });
 
-      const client = new (jest.requireActual('../clients/BankingAPIClient').BankingAPIClient)('test-key');
+      const client = new (jest.requireActual('../clients/BankingAPIClient').BankingAPIClient)(
+        'test-key', 'https://ai4devs.group.echonet/api/v1/chat/completions',
+      );
       const result = await client.generateTests({ framework: 'playwright', filePath: 'f.ts', sourceCode: 'x' });
       expect(result.testCode).toContain('ok');
     });
