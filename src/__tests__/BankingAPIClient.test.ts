@@ -5,7 +5,7 @@ jest.mock('axios');
 const mockedAxios = axios as jest.Mocked<typeof axios>;
 
 const FAKE_KEY = 'test-api-key-xyz';
-const FAKE_URL = 'https://ai4devs.group.echonet/api/v1/chat/completions';
+const FAKE_URL = 'https://your-ai-endpoint/api/v1/chat/completions';
 
 describe('BankingAPIClient - Issue #2', () => {
   let mockPost: jest.Mock;

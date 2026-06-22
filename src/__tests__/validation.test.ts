@@ -118,7 +118,7 @@ describe('Validation & error handling - Issue #6', () => {
       mockPost.mockRejectedValue(axiosErr);
 
       const client = new (jest.requireActual('../clients/BankingAPIClient').BankingAPIClient)(
-        'test-key', 'https://ai4devs.group.echonet/api/v1/chat/completions',
+        'test-key', 'https://your-ai-endpoint/api/v1/chat/completions',
       );
 
       await expect(client.generateTests({ framework: 'playwright', filePath: 'f.ts', sourceCode: 'x' }))
@@ -129,7 +129,7 @@ describe('Validation & error handling - Issue #6', () => {
       mockPost.mockResolvedValueOnce({ data: { choices: [{ message: { content: null } }] } });
 
       const client = new (jest.requireActual('../clients/BankingAPIClient').BankingAPIClient)(
-        'test-key', 'https://ai4devs.group.echonet/api/v1/chat/completions',
+        'test-key', 'https://your-ai-endpoint/api/v1/chat/completions',
       );
 
       await expect(client.generateTests({ framework: 'playwright', filePath: 'f.ts', sourceCode: 'x' }))
@@ -142,7 +142,7 @@ describe('Validation & error handling - Issue #6', () => {
       });
 
       const client = new (jest.requireActual('../clients/BankingAPIClient').BankingAPIClient)(
-        'test-key', 'https://ai4devs.group.echonet/api/v1/chat/completions',
+        'test-key', 'https://your-ai-endpoint/api/v1/chat/completions',
       );
       const result = await client.generateTests({ framework: 'playwright', filePath: 'f.ts', sourceCode: 'x' });
       expect(result.testCode).toContain('ok');
